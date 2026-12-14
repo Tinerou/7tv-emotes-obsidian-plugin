@@ -19,6 +19,7 @@ import type SevenTVPlugin from '../index';
 export const EMOTE_PATTERN = /<(picture|span)\b[^>]*\bclass="seven-tv-emote"[^>]*>[\s\S]*?<\/\1>/g;
 const TITLE_ATTR_PATTERN = /\btitle="([^"]*)"/;
 const ALT_ATTR_PATTERN = /\balt="([^"]*)"/;
+const EMOTE_SELECTOR = '.seven-tv-emote';
 
 interface EmoteRange {
 	from: number;
@@ -173,6 +174,44 @@ export function buildEmoteEditorExtension(plugin: SevenTVPlugin): Extension {
 		decorations: (instance) => instance.decorations
 	});
 
+	/**
+	 * In Live Preview, Obsidian renders inline HTML with its own widget
+	 * whenever the cursor is not touching it, and `visibleRanges` leaves out
+	 * anything another decoration has replaced. So the emotes on screen are
+	 * mostly Obsidian's rendering, not `EmoteImageWidget`, and would always
+	 * load from the CDN. Watch the editor for rendered emotes instead and
+	 * point each one at the cache, whichever widget produced it.
+	 */
+	class RenderedEmoteHydrator implements PluginValue {
+		private readonly observer: MutationObserver;
+
+		constructor(view: EditorView) {
+			this.observer = new MutationObserver((records) => {
+				for (const record of records) {
+					record.addedNodes.forEach((node) => {
+						if (node.nodeType === Node.ELEMENT_NODE) {
+							this.hydrateWithin(node as HTMLElement);
+						}
+					});
+				}
+			});
+			this.observer.observe(view.contentDOM, { childList: true, subtree: true });
+			this.hydrateWithin(view.contentDOM);
+		}
+
+		destroy(): void {
+			this.observer.disconnect();
+		}
+
+		private hydrateWithin(root: HTMLElement): void {
+			const enclosing = root.closest<HTMLElement>(EMOTE_SELECTOR);
+			if (enclosing) {
+				hydrate(enclosing);
+			}
+			root.querySelectorAll<HTMLElement>(EMOTE_SELECTOR).forEach(hydrate);
+		}
+	}
+
 	const atomicRanges = EditorView.atomicRanges.of((view) => {
 		const instance = view.plugin(viewPlugin);
 		if (!instance || instance.ranges.length === 0) {
@@ -185,5 +224,5 @@ export function buildEmoteEditorExtension(plugin: SevenTVPlugin): Extension {
 		return builder.finish();
 	});
 
-	return [viewPlugin, atomicRanges];
+	return [viewPlugin, atomicRanges, ViewPlugin.fromClass(RenderedEmoteHydrator)];
 }
