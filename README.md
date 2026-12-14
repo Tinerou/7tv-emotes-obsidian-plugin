@@ -7,7 +7,7 @@ Use [7TV](https://7tv.app/) emotes directly inside your Obsidian notes. Type `:`
 ## ✨ Features
 
 - **Type-to-suggest**: start typing `:` followed by an emote name and a preview popup appears. Hit `Enter` or click to insert. <img src="https://cdn.7tv.app/emote/01FBZESCNR000A6AWCB1X558GZ/1x.webp" height="20" align="absmiddle" alt="Chatting" title=":Chatting:">
-- **Per-streamer emote sets**: pick from a built-in, searchable list of about 1,900 popular Twitch streamers, or enter the numeric Twitch ID of any channel registered on [7tv.app](https://7tv.app/).
+- **Per-streamer emote sets**: pick from a built-in, searchable list of about 1,800 popular Twitch streamers who have 7TV emotes, or enter the numeric Twitch ID of any channel registered on [7tv.app](https://7tv.app/).
 - **Local caching**: emote images are saved to your vault, so emotes you have already used keep rendering when you are offline.
 - **Inline rendering**: emotes sit inline with your text, not as separate blocks, at a size and resolution you choose.
 

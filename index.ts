@@ -157,7 +157,7 @@ export default class SevenTVPlugin extends Plugin {
 		return () => this.stateListeners.delete(listener);
 	}
 
-	/** Built-in streamer keys, ordered by display name. */
+	/** Built-in streamers as Twitch logins, ordered by display name. */
 	getStreamerKeys(): readonly string[] {
 		return getBuiltInStreamers().keys;
 	}

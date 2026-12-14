@@ -6,12 +6,6 @@ export const EMOTE_SIZE_MIN = 0.8;
 export const EMOTE_SIZE_MAX = 3.0;
 export const EMOTE_SIZE_STEP = 0.1;
 
-export interface StreamerDefinition {
-	displayName: string;
-	twitchId: string;
-	internalKey: string;
-}
-
 export interface SevenTVSettings {
 	twitchUserId: string;
 	selectedStreamerId: string;

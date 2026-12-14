@@ -16,8 +16,14 @@ export class StreamerSuggestModal extends FuzzySuggestModal<string> {
 		return [...this.plugin.getStreamerKeys()];
 	}
 
+	/**
+	 * What the search matches against. A streamer whose display name is not
+	 * just their login (for example a name in Korean or Japanese) can also be
+	 * found by typing the login.
+	 */
 	getItemText(item: string): string {
-		return this.plugin.getStreamerDisplayMap().get(item) ?? item;
+		const displayName = this.plugin.getStreamerDisplayMap().get(item) ?? item;
+		return this.hasDistinctLogin(item, displayName) ? `${displayName} ${item}` : displayName;
 	}
 
 	onChooseItem(item: string): void {
@@ -38,7 +44,9 @@ export class StreamerSuggestModal extends FuzzySuggestModal<string> {
 		});
 		info.createDiv({
 			cls: 'seven-tv-streamer-suggestion-id',
-			text: `Twitch ID: ${twitchId}`
+			text: this.hasDistinctLogin(item, displayName)
+				? `${item} · Twitch ID: ${twitchId}`
+				: `Twitch ID: ${twitchId}`
 		});
 
 		if (this.plugin.settings.selectedStreamerId === item) {
@@ -47,5 +55,10 @@ export class StreamerSuggestModal extends FuzzySuggestModal<string> {
 				text: '✓ Selected'
 			});
 		}
+	}
+
+	/** Items are Twitch logins; most display names are the login in mixed case. */
+	private hasDistinctLogin(login: string, displayName: string): boolean {
+		return displayName.toLowerCase() !== login;
 	}
 }

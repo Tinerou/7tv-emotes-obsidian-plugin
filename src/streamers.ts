@@ -1,7 +1,13 @@
 import { streamers as bundledStreamers } from '../streamers.json';
-import type { StreamerDefinition } from './types';
 
 const TWITCH_ID_PATTERN = /^\d+$/;
+
+/**
+ * One streamer as stored in `streamers.json`: `[displayName, twitchId]`, or
+ * `[displayName, twitchId, login]` when the Twitch login is not simply the
+ * display name in lower case (display names can be in any script).
+ */
+type StreamerEntry = readonly string[];
 
 /**
  * The built-in streamer list, indexed for the settings UI. Obsidian only
@@ -9,7 +15,7 @@ const TWITCH_ID_PATTERN = /^\d+$/;
  * compiled into the bundle: a separate `streamers.json` never reaches users.
  */
 export interface StreamerDirectory {
-	/** Internal keys, ordered by display name. */
+	/** Twitch logins, ordered by display name. A login is a streamer's key. */
 	keys: readonly string[];
 	displayNames: ReadonlyMap<string, string>;
 	twitchIds: ReadonlyMap<string, string>;
@@ -26,20 +32,20 @@ export function getBuiltInStreamers(): StreamerDirectory {
 	return cachedDirectory;
 }
 
-export function buildStreamerDirectory(entries: readonly StreamerDefinition[]): StreamerDirectory {
+export function buildStreamerDirectory(entries: readonly StreamerEntry[]): StreamerDirectory {
 	const displayNames = new Map<string, string>();
 	const twitchIds = new Map<string, string>();
 
-	for (const entry of entries) {
-		const { displayName, twitchId, internalKey } = entry;
-		if (!displayName || !internalKey || !TWITCH_ID_PATTERN.test(twitchId)) {
+	for (const [displayName, twitchId, explicitLogin] of entries) {
+		if (!displayName || !twitchId || !TWITCH_ID_PATTERN.test(twitchId)) {
 			continue;
 		}
-		if (displayNames.has(internalKey)) {
+		const login = explicitLogin || displayName.toLowerCase();
+		if (displayNames.has(login)) {
 			continue;
 		}
-		displayNames.set(internalKey, displayName);
-		twitchIds.set(internalKey, twitchId);
+		displayNames.set(login, displayName);
+		twitchIds.set(login, twitchId);
 	}
 
 	const keys = Array.from(displayNames.keys()).sort((a, b) =>
