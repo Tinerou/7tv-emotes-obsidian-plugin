@@ -1,0 +1,6 @@
+# Twitch logins to include in the built-in streamer list even if they are not
+# in the rankings that scripts/update-streamers.mjs reads.
+#
+# One login per line: the name in the channel's URL (twitch.tv/<login>), not
+# the display name. A channel is only added if it has emotes on 7TV.
+# Run "npm run update-streamers" after editing this file.

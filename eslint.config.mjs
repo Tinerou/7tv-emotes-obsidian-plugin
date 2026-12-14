@@ -11,6 +11,7 @@ export default defineConfig([
 		"eslint.config.mjs",
 		"esbuild.config.mjs",
 		"version-bump.mjs",
+		"scripts",
 	]),
 
 	...obsidianmd.configs.recommended,
