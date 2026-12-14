@@ -42,15 +42,16 @@ class EmoteImageWidget extends WidgetType {
 		return other instanceof EmoteImageWidget && other.html === this.html;
 	}
 
-	toDOM(): HTMLElement {
+	toDOM(view: EditorView): HTMLElement {
 		const parsed = new DOMParser().parseFromString(this.html, 'text/html');
-		const root = parsed.body.firstElementChild;
-		if (root instanceof HTMLElement) {
-			const adopted = document.adoptNode(root);
-			this.hydrate(adopted);
-			return adopted;
+		const root = parsed.body.querySelector<HTMLElement>('.seven-tv-emote');
+		if (!root) {
+			return createSpan();
 		}
-		return document.createElement('span');
+		// Adopt into the editor's own document: a note can be in a popout window.
+		const adopted = view.dom.ownerDocument.adoptNode(root);
+		this.hydrate(adopted);
+		return adopted;
 	}
 
 	ignoreEvent(): boolean {
@@ -68,9 +69,7 @@ class EmoteTextWidget extends WidgetType {
 	}
 
 	toDOM(): HTMLElement {
-		const span = document.createElement('span');
-		span.textContent = `:${this.name}:`;
-		return span;
+		return createSpan({ text: `:${this.name}:` });
 	}
 
 	ignoreEvent(): boolean {

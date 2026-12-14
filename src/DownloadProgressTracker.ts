@@ -171,9 +171,10 @@ export class DownloadProgressTracker {
 
 	private createStatusBar(): void {
 		if (!this.statusBarEl) {
-			this.statusBarEl = document.createElement('div');
-			this.statusBarEl.className = 'seven-tv-download-progress';
-			document.body.appendChild(this.statusBarEl);
+			// Always the main window: the settings window a download is usually
+			// started from can be closed while the download is still running.
+			const mainBody = this.plugin.app.workspace.containerEl.ownerDocument.body;
+			this.statusBarEl = mainBody.createDiv({ cls: 'seven-tv-download-progress' });
 		}
 		if (!this.domRefs.batchInfo) {
 			this.initializeStatusBarStructure();

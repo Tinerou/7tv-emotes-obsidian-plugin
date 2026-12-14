@@ -14,7 +14,7 @@ export class PluginLogger {
 		if (!this.shouldLog(level)) {
 			return;
 		}
-		console.log(`[7TV] ${message}`);
+		console.debug(`[7TV] ${message}`);
 	}
 
 	warn(message: string): void {

@@ -44,7 +44,7 @@ export class SettingsTab extends PluginSettingTab {
 		super(app, plugin);
 	}
 
-	async display(): Promise<void> {
+	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
 		containerEl.addClass('seven-tv-settings-root');
@@ -58,8 +58,8 @@ export class SettingsTab extends PluginSettingTab {
 		this.renderAdvancedSection(containerEl);
 		this.subscribeToState();
 
-		await this.refreshStatusSection();
 		this.updateActionButtons();
+		void this.refreshStatusSection();
 	}
 
 	hide(): void {
@@ -287,7 +287,7 @@ Are you sure you want to clear the cache?`;
 		this.statusRows.cache = this.createStatusRow('Cache status');
 		this.statusRows.preCache = this.createStatusRow('Pre-cache');
 		this.statusBanner = this.statusDiv.createDiv({ cls: 'seven-tv-status-banner seven-tv-hidden' });
-		this.statusBanner.setText('⏳ Download in progress. Check the top-right corner for progress.');
+		this.statusBanner.setText('⏳ Download in progress. Check the top-right corner of the main window for progress.');
 	}
 
 	private renderEditorSection(containerEl: HTMLElement): void {
@@ -339,7 +339,7 @@ Are you sure you want to clear the cache?`;
 							this.plugin.applyEmoteSize();
 							this.plugin.refreshEditorExtensions();
 							new Notice('Display settings reset to defaults');
-							await this.display();
+							this.display();
 						}
 					).open();
 				});
@@ -476,39 +476,43 @@ Are you sure you want to clear the cache?`;
 			await this.refreshStatusSection();
 			new Notice('Emotes loaded');
 		} catch (error) {
-			this.plugin.logMessage(`Failed to load emotes: ${error}`, 'verbose');
+			this.plugin.logMessage(`Failed to load emotes: ${String(error)}`, 'verbose');
 			new Notice('Failed to load emotes');
 		}
 	}
 
 	private openStreamerModal(): void {
-		new StreamerSuggestModal(this.app, this.plugin, async (selectedKey) => {
-			const displayName = this.plugin.getStreamerDisplayMap().get(selectedKey);
-			const twitchId = this.plugin.getStreamerIdMap().get(selectedKey);
-			if (!twitchId) {
-				new Notice('Invalid streamer selection');
-				return;
-			}
-
-			this.plugin.settings.selectedStreamerId = selectedKey;
-			this.plugin.settings.twitchUserId = twitchId;
-			await this.plugin.saveSettings();
-
-			if (this.manualIdInput) {
-				this.manualIdInput.setValue(twitchId);
-			}
-			this.refreshStreamerButtonText();
-
-			new Notice(`Fetching ${displayName}'s emotes...`);
-			try {
-				await this.plugin.refreshEmotesForUser(twitchId);
-				await this.refreshStatusSection();
-				new Notice(`${displayName}'s emotes loaded`);
-			} catch (error) {
-				this.plugin.logMessage(`Failed to load emotes: ${error}`, 'verbose');
-				new Notice('Failed to load emotes');
-			}
+		new StreamerSuggestModal(this.app, this.plugin, (selectedKey) => {
+			void this.selectStreamer(selectedKey);
 		}).open();
+	}
+
+	private async selectStreamer(selectedKey: string): Promise<void> {
+		const displayName = this.plugin.getStreamerDisplayMap().get(selectedKey) ?? selectedKey;
+		const twitchId = this.plugin.getStreamerIdMap().get(selectedKey);
+		if (!twitchId) {
+			new Notice('Invalid streamer selection');
+			return;
+		}
+
+		this.plugin.settings.selectedStreamerId = selectedKey;
+		this.plugin.settings.twitchUserId = twitchId;
+		await this.plugin.saveSettings();
+
+		if (this.manualIdInput) {
+			this.manualIdInput.setValue(twitchId);
+		}
+		this.refreshStreamerButtonText();
+
+		new Notice(`Fetching ${displayName}'s emotes...`);
+		try {
+			await this.plugin.refreshEmotesForUser(twitchId);
+			await this.refreshStatusSection();
+			new Notice(`${displayName}'s emotes loaded`);
+		} catch (error) {
+			this.plugin.logMessage(`Failed to load emotes: ${String(error)}`, 'verbose');
+			new Notice('Failed to load emotes');
+		}
 	}
 
 	private getStreamerButtonText(): string {

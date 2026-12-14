@@ -56,7 +56,19 @@ export default class SevenTVPlugin extends Plugin {
 		this.downloadTracker = new DownloadProgressTracker(this, () => this.notifyStateChange());
 
 		this.applyEmoteSize();
-		this.register(() => document.body.style.removeProperty(EMOTE_HEIGHT_CSS_VAR));
+		// Notes can be open in popout windows, each with its own document, and
+		// those are only all known once the workspace has been restored.
+		this.app.workspace.onLayoutReady(() => this.applyEmoteSize());
+		this.registerEvent(
+			this.app.workspace.on('window-open', (_workspaceWindow, win) => {
+				this.setEmoteSizeVariable(win.document);
+			})
+		);
+		this.register(() => {
+			for (const doc of this.getWindowDocuments()) {
+				doc.body.style.removeProperty(EMOTE_HEIGHT_CSS_VAR);
+			}
+		});
 		this.register(() => this.downloadTracker.cleanup());
 		this.register(() => this.abortController?.abort());
 		this.register(() => {
@@ -259,7 +271,22 @@ export default class SevenTVPlugin extends Plugin {
 	}
 
 	applyEmoteSize(): void {
-		document.body.style.setProperty(EMOTE_HEIGHT_CSS_VAR, `${this.settings.emoteSize}em`);
+		for (const doc of this.getWindowDocuments()) {
+			this.setEmoteSizeVariable(doc);
+		}
+	}
+
+	private setEmoteSizeVariable(doc: Document): void {
+		doc.body.style.setProperty(EMOTE_HEIGHT_CSS_VAR, `${this.settings.emoteSize}em`);
+	}
+
+	/** The main window's document plus one per popout window that holds a view. */
+	private getWindowDocuments(): Document[] {
+		const docs = new Set<Document>([this.app.workspace.containerEl.ownerDocument]);
+		this.app.workspace.iterateAllLeaves((leaf) => {
+			docs.add(leaf.view.containerEl.ownerDocument);
+		});
+		return Array.from(docs);
 	}
 
 	private getEmoteHeightPx(): number {
@@ -268,8 +295,11 @@ export default class SevenTVPlugin extends Plugin {
 	}
 
 	resetDisplaySettings(): void {
+		const restoreDefault = <K extends keyof SevenTVSettings>(key: K): void => {
+			this.settings[key] = DEFAULT_SETTINGS[key];
+		};
 		for (const key of DISPLAY_SETTING_KEYS) {
-			(this.settings[key] as SevenTVSettings[typeof key]) = DEFAULT_SETTINGS[key];
+			restoreDefault(key);
 		}
 	}
 
@@ -302,7 +332,7 @@ export default class SevenTVPlugin extends Plugin {
 					this.logMessage('Pre-cache cancelled', 'basic');
 					return;
 				}
-				this.logger.error(`Pre-cache failed: ${error}`);
+				this.logger.error(`Pre-cache failed: ${String(error)}`);
 				throw error;
 			})
 			.finally(() => {
@@ -401,7 +431,7 @@ export default class SevenTVPlugin extends Plugin {
 		this.onDemandDownloads.add(destPath);
 		void this.downloadToCache(id, buildEmoteCdnUrl(id, resolution), destPath)
 			.catch((error: unknown) => {
-				this.logger.warn(`On-demand cache download failed for ${id}: ${error}`);
+				this.logger.warn(`On-demand cache download failed for ${id}: ${String(error)}`);
 			})
 			.finally(() => this.onDemandDownloads.delete(destPath));
 	}
@@ -439,7 +469,7 @@ export default class SevenTVPlugin extends Plugin {
 					});
 				});
 			} catch (error) {
-				this.logger.error(`Failed to repair emotes in ${file.path}: ${error}`);
+				this.logger.error(`Failed to repair emotes in ${file.path}: ${String(error)}`);
 				continue;
 			}
 			if (repairedInFile > 0) {
@@ -464,7 +494,7 @@ export default class SevenTVPlugin extends Plugin {
 			await this.app.vault.createFolder(this.CACHE_DIR);
 			this.logMessage(`Cache directory created: ${this.CACHE_DIR}`, 'verbose');
 		} catch (error) {
-			this.logger.error(`Cache initialization error: ${error}`);
+			this.logger.error(`Cache initialization error: ${String(error)}`);
 		}
 	}
 
@@ -589,7 +619,7 @@ export default class SevenTVPlugin extends Plugin {
 				new Notice('7TV Emotes could not load emotes on startup. Check your connection and reload emotes in settings.');
 			}
 		} catch (error) {
-			this.logger.warn(`Startup emote refresh failed: ${error}`);
+			this.logger.warn(`Startup emote refresh failed: ${String(error)}`);
 			new Notice('7TV Emotes could not load emotes on startup. Check your connection and reload emotes in settings.');
 		} finally {
 			this.startupRefreshInFlight = false;

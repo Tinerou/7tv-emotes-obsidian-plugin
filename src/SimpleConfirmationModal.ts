@@ -16,7 +16,7 @@ export class SimpleConfirmationModal extends Modal {
 		contentEl.addClass('seven-tv-confirm-modal');
 
 		const messageContainer = contentEl.createDiv({ cls: 'seven-tv-modal-message-container' });
-		messageContainer.appendChild(this.formatMessage(this.message));
+		this.renderMessage(messageContainer, this.message);
 
 		const actionSetting = new Setting(contentEl).setClass('seven-tv-modal-actions');
 		actionSetting.addButton((button) => {
@@ -44,39 +44,28 @@ export class SimpleConfirmationModal extends Modal {
 		this.contentEl.empty();
 	}
 
-	private formatMessage(message: string): DocumentFragment {
-		const fragment = document.createDocumentFragment();
-		const paragraphs = message.split('\n\n');
-
-		for (const paragraph of paragraphs) {
+	/** Blank lines separate paragraphs; a paragraph with `•` lines becomes a list. */
+	private renderMessage(container: HTMLElement, message: string): void {
+		for (const paragraph of message.split('\n\n')) {
 			if (paragraph.includes('•')) {
-				const ul = document.createElement('ul');
-				ul.addClass('seven-tv-modal-bullet-list');
-
-				const lines = paragraph.split('\n').filter((line) => line.trim());
-				for (const line of lines) {
-					const li = document.createElement('li');
-					li.textContent = line.includes('•')
+				const list = container.createEl('ul', { cls: 'seven-tv-modal-bullet-list' });
+				for (const line of paragraph.split('\n').filter((entry) => entry.trim())) {
+					const text = line.includes('•')
 						? line.substring(line.indexOf('•') + 1).trim()
 						: line.trim();
-					ul.appendChild(li);
+					list.createEl('li', { text });
 				}
-				fragment.appendChild(ul);
 				continue;
 			}
 
-			const p = document.createElement('p');
-			p.addClass('seven-tv-modal-paragraph');
+			const p = container.createEl('p', { cls: 'seven-tv-modal-paragraph' });
 			const lines = paragraph.split('\n');
 			lines.forEach((line, index) => {
-				p.appendChild(document.createTextNode(line));
+				p.appendText(line);
 				if (index < lines.length - 1) {
-					p.appendChild(document.createElement('br'));
+					p.createEl('br');
 				}
 			});
-			fragment.appendChild(p);
 		}
-
-		return fragment;
 	}
 }
