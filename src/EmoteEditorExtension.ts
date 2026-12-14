@@ -16,7 +16,7 @@ import {
 import { editorLivePreviewField } from 'obsidian';
 import type SevenTVPlugin from '../index';
 
-const EMOTE_PATTERN = /<(picture|span)\b[^>]*\bclass="seven-tv-emote"[^>]*>[\s\S]*?<\/\1>/g;
+export const EMOTE_PATTERN = /<(picture|span)\b[^>]*\bclass="seven-tv-emote"[^>]*>[\s\S]*?<\/\1>/g;
 const TITLE_ATTR_PATTERN = /\btitle="([^"]*)"/;
 const ALT_ATTR_PATTERN = /\balt="([^"]*)"/;
 
@@ -31,7 +31,10 @@ class AtomicRangeValue extends RangeValue {}
 const ATOMIC_VALUE = new AtomicRangeValue();
 
 class EmoteImageWidget extends WidgetType {
-	constructor(private readonly html: string) {
+	constructor(
+		private readonly html: string,
+		private readonly hydrate: (root: HTMLElement) => void
+	) {
 		super();
 	}
 
@@ -43,7 +46,9 @@ class EmoteImageWidget extends WidgetType {
 		const parsed = new DOMParser().parseFromString(this.html, 'text/html');
 		const root = parsed.body.firstElementChild;
 		if (root instanceof HTMLElement) {
-			return document.adoptNode(root);
+			const adopted = document.adoptNode(root);
+			this.hydrate(adopted);
+			return adopted;
 		}
 		return document.createElement('span');
 	}
@@ -82,7 +87,7 @@ function decodeAttr(value: string): string {
 		.replace(/&amp;/g, '&');
 }
 
-function extractEmoteName(html: string): string {
+export function extractEmoteName(html: string): string {
 	const titleMatch = html.match(TITLE_ATTR_PATTERN);
 	if (titleMatch) {
 		const stripped = decodeAttr(titleMatch[1]).replace(/^:|:$/g, '');
@@ -117,7 +122,11 @@ function findEmoteRanges(view: EditorView): EmoteRange[] {
 	return ranges;
 }
 
-function buildDecorationSet(view: EditorView, ranges: EmoteRange[]): DecorationSet {
+function buildDecorationSet(
+	view: EditorView,
+	ranges: EmoteRange[],
+	hydrate: (root: HTMLElement) => void
+): DecorationSet {
 	if (ranges.length === 0) {
 		return Decoration.none;
 	}
@@ -127,13 +136,15 @@ function buildDecorationSet(view: EditorView, ranges: EmoteRange[]): DecorationS
 		const focused = sel.from <= range.to && sel.to >= range.from;
 		const widget = focused
 			? new EmoteTextWidget(range.name)
-			: new EmoteImageWidget(range.html);
+			: new EmoteImageWidget(range.html, hydrate);
 		builder.add(range.from, range.to, Decoration.replace({ widget, inclusive: false }));
 	}
 	return builder.finish();
 }
 
 export function buildEmoteEditorExtension(plugin: SevenTVPlugin): Extension {
+	const hydrate = (root: HTMLElement): void => plugin.hydrateEmoteElement(root);
+
 	class EmoteViewPlugin implements PluginValue {
 		decorations: DecorationSet = Decoration.none;
 		ranges: EmoteRange[] = [];
@@ -155,7 +166,7 @@ export function buildEmoteEditorExtension(plugin: SevenTVPlugin): Extension {
 				return;
 			}
 			this.ranges = findEmoteRanges(view);
-			this.decorations = buildDecorationSet(view, this.ranges);
+			this.decorations = buildDecorationSet(view, this.ranges, hydrate);
 		}
 	}
 

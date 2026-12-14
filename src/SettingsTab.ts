@@ -4,6 +4,7 @@ import {
 	Notice,
 	PluginSettingTab,
 	Setting,
+	SliderComponent,
 	TextComponent,
 	TAbstractFile,
 	TFile,
@@ -12,6 +13,12 @@ import {
 import type SevenTVPlugin from '../index';
 import { SimpleConfirmationModal } from './SimpleConfirmationModal';
 import { StreamerSuggestModal } from './StreamerSuggestModal';
+import {
+	EMOTE_SIZE_MAX,
+	EMOTE_SIZE_MIN,
+	EMOTE_SIZE_STEP,
+	EmoteResolution
+} from './types';
 import { formatBytes } from './utils';
 
 type StatusKey = 'source' | 'emotes' | 'strategy' | 'cache' | 'preCache';
@@ -45,6 +52,7 @@ export class SettingsTab extends PluginSettingTab {
 		this.renderIntro(containerEl);
 		this.renderStreamerSection(containerEl);
 		this.renderCacheSection(containerEl);
+		this.renderDisplaySection(containerEl);
 		this.renderStatusSection(containerEl);
 		this.renderEditorSection(containerEl);
 		this.renderAdvancedSection(containerEl);
@@ -116,6 +124,16 @@ export class SettingsTab extends PluginSettingTab {
 
 	private renderCacheSection(containerEl: HTMLElement): void {
 		new Setting(containerEl).setName('Cache').setHeading();
+
+		const callout = containerEl.createDiv({ cls: 'seven-tv-callout' });
+		callout.createEl('strong', { text: 'Heads up about caching.' });
+		callout.createEl('p', {
+			text:
+				'Notes only store a link to the 7TV CDN. Cached copies in ' +
+				`${this.plugin.getCacheDir()}/ are used automatically in reading view and in ` +
+				'Live Preview with compact display on. If a cached file is missing, the emote ' +
+				'loads from the CDN and needs an internet connection.'
+		});
 
 		new Setting(containerEl)
 			.setName('Cache strategy')
@@ -198,6 +216,67 @@ Are you sure you want to clear the cache?`;
 		});
 	}
 
+	private renderDisplaySection(containerEl: HTMLElement): void {
+		new Setting(containerEl).setName('Display').setHeading();
+
+		let sizeSlider: SliderComponent | undefined;
+		let sizeText: TextComponent | undefined;
+
+		new Setting(containerEl)
+			.setName('Emote size')
+			.setDesc(`Inline emote height in em units (default 1.5). Range ${EMOTE_SIZE_MIN}–${EMOTE_SIZE_MAX}.`)
+			.addSlider((slider) => {
+				sizeSlider = slider;
+				slider
+					.setLimits(EMOTE_SIZE_MIN, EMOTE_SIZE_MAX, EMOTE_SIZE_STEP)
+					.setDynamicTooltip()
+					.setValue(this.plugin.settings.emoteSize)
+					.onChange(async (value) => {
+						const rounded = Math.round(value * 10) / 10;
+						this.plugin.settings.emoteSize = rounded;
+						sizeText?.setValue(rounded.toFixed(1));
+						await this.plugin.saveSettings();
+						this.plugin.applyEmoteSize();
+					});
+			})
+			.addText((text) => {
+				sizeText = text;
+				text.inputEl.type = 'number';
+				text.inputEl.step = String(EMOTE_SIZE_STEP);
+				text.inputEl.min = String(EMOTE_SIZE_MIN);
+				text.inputEl.max = String(EMOTE_SIZE_MAX);
+				text.inputEl.addClass('seven-tv-size-input');
+				text.setValue(this.plugin.settings.emoteSize.toFixed(1));
+				text.onChange(async (raw) => {
+					const parsed = parseFloat(raw);
+					if (!Number.isFinite(parsed) || parsed < EMOTE_SIZE_MIN || parsed > EMOTE_SIZE_MAX) {
+						return;
+					}
+					const rounded = Math.round(parsed * 10) / 10;
+					this.plugin.settings.emoteSize = rounded;
+					sizeSlider?.setValue(rounded);
+					await this.plugin.saveSettings();
+					this.plugin.applyEmoteSize();
+				});
+			});
+
+		new Setting(containerEl)
+			.setName('Emote resolution')
+			.setDesc('Higher resolutions look sharper but use more bandwidth and disk space. 1x is recommended.')
+			.addDropdown((dropdown) => {
+				dropdown
+					.addOption('1x', '1x (recommended)')
+					.addOption('2x', '2x')
+					.addOption('3x', '3x')
+					.addOption('4x', '4x')
+					.setValue(this.plugin.settings.emoteResolution)
+					.onChange(async (value: string) => {
+						this.plugin.settings.emoteResolution = value as EmoteResolution;
+						await this.plugin.saveSettings();
+					});
+			});
+	}
+
 	private renderStatusSection(containerEl: HTMLElement): void {
 		new Setting(containerEl).setName('Status').setHeading();
 		this.statusDiv = containerEl.createDiv({ cls: 'seven-tv-status-box' });
@@ -244,6 +323,26 @@ Are you sure you want to clear the cache?`;
 						await this.plugin.saveSettings();
 						await this.refreshStatusSection();
 					});
+			});
+
+		new Setting(containerEl)
+			.setName('Reset display settings')
+			.setDesc('Restores size, resolution, cache strategy, log level, and compact display to defaults. Streamer selection is preserved.')
+			.addButton((button) => {
+				button.setButtonText('Reset').setWarning().onClick(() => {
+					new SimpleConfirmationModal(
+						this.app,
+						'Reset display settings to defaults? Streamer selection will be preserved.',
+						async () => {
+							this.plugin.resetDisplaySettings();
+							await this.plugin.saveSettings();
+							this.plugin.applyEmoteSize();
+							this.plugin.refreshEditorExtensions();
+							new Notice('Display settings reset to defaults');
+							await this.display();
+						}
+					).open();
+				});
 			});
 	}
 

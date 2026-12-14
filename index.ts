@@ -1,20 +1,37 @@
-import { Editor, normalizePath, Notice, Plugin, requestUrl } from 'obsidian';
+import { Editor, normalizePath, Notice, Plugin, requestUrl, TFile } from 'obsidian';
 import { fetchEmotesForTwitchId } from './src/api';
 import { DownloadProgressTracker } from './src/DownloadProgressTracker';
-import { buildEmoteEditorExtension } from './src/EmoteEditorExtension';
+import {
+	buildEmoteEditorExtension,
+	EMOTE_PATTERN,
+	extractEmoteName
+} from './src/EmoteEditorExtension';
 import { EmoteSuggest } from './src/EmoteSuggest';
 import { PluginLogger } from './src/logger';
 import { SettingsTab } from './src/SettingsTab';
+import { SimpleConfirmationModal } from './src/SimpleConfirmationModal';
 import {
-	createNoCacheEmoteHtml,
-	createOnDemandEmoteHtml
+	buildEmoteCacheFilename,
+	buildEmoteCdnUrl,
+	buildLegacyEmoteCacheFilename,
+	createEmoteHtml,
+	parseEmoteRef
 } from './src/utils';
 import {
 	DEFAULT_SETTINGS,
+	DISPLAY_SETTING_KEYS,
+	EmoteResolution,
 	LogLevel,
 	SevenTVSettings,
 	StreamerDefinition
 } from './src/types';
+
+const EMOTE_HEIGHT_CSS_VAR = '--seven-tv-emote-height';
+const BASELINE_FONT_SIZE_PX = 16;
+const MAX_BAKED_HEIGHT_PX = 20;
+const MAX_CONCURRENT_ON_DEMAND_DOWNLOADS = 4;
+const LEGACY_PICTURE_PATTERN = /^<picture\b/;
+const HEIGHT_ATTR_PATTERN = /\bheight="(\d+)"/;
 
 export default class SevenTVPlugin extends Plugin {
 	settings: SevenTVSettings = DEFAULT_SETTINGS;
@@ -29,12 +46,15 @@ export default class SevenTVPlugin extends Plugin {
 	private readonly stateListeners = new Set<() => void>();
 	private startupRefreshInFlight = false;
 	private readonly pendingTimeouts = new Set<number>();
+	private readonly onDemandDownloads = new Set<string>();
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
 		this.logger = new PluginLogger(() => this.settings.logLevel);
 		this.downloadTracker = new DownloadProgressTracker(this, () => this.notifyStateChange());
 
+		this.applyEmoteSize();
+		this.register(() => document.body.style.removeProperty(EMOTE_HEIGHT_CSS_VAR));
 		this.register(() => this.downloadTracker.cleanup());
 		this.register(() => this.abortController?.abort());
 		this.register(() => {
@@ -57,6 +77,14 @@ export default class SevenTVPlugin extends Plugin {
 		this.emoteSuggest = new EmoteSuggest(this.app, this);
 		this.registerEditorSuggest(this.emoteSuggest);
 		this.registerEditorExtension(buildEmoteEditorExtension(this));
+		this.registerMarkdownPostProcessor((el) => {
+			if (el.matches('.seven-tv-emote')) {
+				this.hydrateEmoteElement(el);
+			}
+			el.querySelectorAll<HTMLElement>('.seven-tv-emote').forEach((emoteEl) => {
+				this.hydrateEmoteElement(emoteEl);
+			});
+		});
 
 		const activeId = this.getActiveTwitchId();
 		if (activeId) {
@@ -90,6 +118,19 @@ export default class SevenTVPlugin extends Plugin {
 				new Notice('Pre-cache cancelled');
 				this.logMessage('Pre-cache cancelled via command', 'basic');
 				return true;
+			}
+		});
+
+		this.addCommand({
+			id: 'repair-emote-markup',
+			name: 'Repair emotes inserted by older versions',
+			callback: () => {
+				new SimpleConfirmationModal(
+					this.app,
+					'Rewrite emotes inserted by older versions in every note so they no longer ' +
+						'depend on temporary cache links? Only emote markup is changed.',
+					() => this.repairLegacyEmoteMarkup()
+				).open();
 			}
 		});
 
@@ -167,12 +208,70 @@ export default class SevenTVPlugin extends Plugin {
 	}
 
 	async insertEmoteByStrategy(editor: Editor, name: string, id: string): Promise<void> {
-		if (this.settings.cacheStrategy === 'no-cache') {
-			editor.replaceSelection(createNoCacheEmoteHtml(name, id));
+		const resolution = this.settings.emoteResolution;
+		editor.replaceSelection(createEmoteHtml(name, id, resolution, this.getEmoteHeightPx()));
+
+		if (this.settings.cacheStrategy === 'on-demand' && !this.findCachedEmoteFile(id, resolution)) {
+			this.queueOnDemandDownload(id, resolution);
+		}
+	}
+
+	/**
+	 * Points a rendered emote at the best available image. Notes only store
+	 * the CDN URL, so the local cache file is resolved here, at render time,
+	 * with the CDN as the fallback if the file cannot be loaded. Also repairs
+	 * older `<picture>` markup in place by dropping its `<source>` elements,
+	 * which may hold `app://` URLs from a previous Obsidian session.
+	 */
+	hydrateEmoteElement(root: HTMLElement): void {
+		const img = root.querySelector('img');
+		if (!img) {
 			return;
 		}
 
-		await this.insertWithOnDemandCache(editor, name, id);
+		const sources = Array.from(root.querySelectorAll('source'));
+		const candidates = [img.getAttribute('src'), ...sources.map((s) => s.getAttribute('srcset'))]
+			.filter((value): value is string => !!value)
+			.join(' ');
+		const ref = parseEmoteRef(candidates);
+		if (!ref) {
+			return;
+		}
+
+		for (const source of sources) {
+			source.remove();
+		}
+
+		const cdnUrl = buildEmoteCdnUrl(ref.id, ref.resolution);
+		if (this.settings.cacheStrategy === 'no-cache') {
+			this.setImageSource(img, cdnUrl);
+			return;
+		}
+
+		const cacheFile = this.findCachedEmoteFile(ref.id, ref.resolution);
+		if (!cacheFile) {
+			this.setImageSource(img, cdnUrl);
+			this.queueOnDemandDownload(ref.id, ref.resolution);
+			return;
+		}
+
+		img.addEventListener('error', () => this.setImageSource(img, cdnUrl), { once: true });
+		this.setImageSource(img, this.app.vault.getResourcePath(cacheFile));
+	}
+
+	applyEmoteSize(): void {
+		document.body.style.setProperty(EMOTE_HEIGHT_CSS_VAR, `${this.settings.emoteSize}em`);
+	}
+
+	private getEmoteHeightPx(): number {
+		const raw = Math.round(this.settings.emoteSize * BASELINE_FONT_SIZE_PX);
+		return Math.min(MAX_BAKED_HEIGHT_PX, Math.max(1, raw));
+	}
+
+	resetDisplaySettings(): void {
+		for (const key of DISPLAY_SETTING_KEYS) {
+			(this.settings[key] as SevenTVSettings[typeof key]) = DEFAULT_SETTINGS[key];
+		}
 	}
 
 	async ensureCacheInitialized(): Promise<void> {
@@ -289,36 +388,95 @@ export default class SevenTVPlugin extends Plugin {
 		return this.abortController;
 	}
 
-	private async insertWithOnDemandCache(editor: Editor, name: string, id: string): Promise<void> {
-		const cacheRelativePath = normalizePath(`${this.CACHE_DIR}/${id}.webp`);
-		const cacheFile = this.app.vault.getFileByPath(cacheRelativePath);
-		const cacheResourceUrl = cacheFile
-			? this.app.vault.getResourcePath(cacheFile)
-			: this.app.vault.adapter.getResourcePath(cacheRelativePath);
-		const cdnUrl = `https://cdn.7tv.app/emote/${id}/1x.webp`;
-		const isCached = cacheFile !== null;
+	private setImageSource(img: HTMLImageElement, url: string): void {
+		if (img.getAttribute('src') !== url) {
+			img.setAttribute('src', url);
+		}
+	}
 
-		const pictureHtml = createOnDemandEmoteHtml({
-			name,
-			cachePath: cacheResourceUrl,
-			cdnUrl,
-			preferCache: isCached
-		});
-		editor.replaceSelection(pictureHtml);
+	private findCachedEmoteFile(id: string, resolution: EmoteResolution): TFile | null {
+		const file = this.app.vault.getFileByPath(
+			normalizePath(`${this.CACHE_DIR}/${buildEmoteCacheFilename(id, resolution)}`)
+		);
+		if (file || resolution !== '1x') {
+			return file;
+		}
+		return this.app.vault.getFileByPath(
+			normalizePath(`${this.CACHE_DIR}/${buildLegacyEmoteCacheFilename(id)}`)
+		);
+	}
 
-		if (isCached) {
+	/**
+	 * Background-fills the cache for an emote that was just inserted or
+	 * rendered from the CDN. Deduplicated and capped so opening a note full
+	 * of uncached emotes cannot fire a burst of requests; anything skipped is
+	 * picked up the next time it renders.
+	 */
+	private queueOnDemandDownload(id: string, resolution: EmoteResolution): void {
+		const destPath = normalizePath(`${this.CACHE_DIR}/${buildEmoteCacheFilename(id, resolution)}`);
+		if (
+			this.onDemandDownloads.has(destPath) ||
+			this.onDemandDownloads.size >= MAX_CONCURRENT_ON_DEMAND_DOWNLOADS
+		) {
 			return;
 		}
 
-		this.scheduleManagedTimeout(() => {
-			void this.downloadToCacheOnDemand(id, cdnUrl, cacheRelativePath).catch((error: unknown) => {
-				if (error instanceof DOMException && error.name === 'AbortError') {
-					this.logMessage(`On-demand cache retry skipped for ${id}`, 'debug');
-					return;
-				}
+		this.onDemandDownloads.add(destPath);
+		void this.downloadToCache(id, buildEmoteCdnUrl(id, resolution), destPath)
+			.catch((error: unknown) => {
 				this.logger.warn(`On-demand cache download failed for ${id}: ${error}`);
-			});
-		}, 500);
+			})
+			.finally(() => this.onDemandDownloads.delete(destPath));
+	}
+
+	/**
+	 * Rewrites `<picture>` emotes written by older versions into the current
+	 * markup. Those embedded an `app://` cache URL that stops resolving once
+	 * Obsidian restarts, which breaks them anywhere the plugin is not
+	 * rendering the emote itself.
+	 */
+	private async repairLegacyEmoteMarkup(): Promise<void> {
+		let repairedEmotes = 0;
+		let repairedFiles = 0;
+
+		for (const file of this.app.vault.getMarkdownFiles()) {
+			let repairedInFile = 0;
+			try {
+				await this.app.vault.process(file, (content) => {
+					repairedInFile = 0;
+					if (!content.includes('seven-tv-emote')) {
+						return content;
+					}
+					return content.replace(EMOTE_PATTERN, (html: string) => {
+						if (!LEGACY_PICTURE_PATTERN.test(html)) {
+							return html;
+						}
+						const ref = parseEmoteRef(html);
+						if (!ref) {
+							return html;
+						}
+						const heightMatch = html.match(HEIGHT_ATTR_PATTERN);
+						const heightPx = heightMatch ? Number(heightMatch[1]) : this.getEmoteHeightPx();
+						repairedInFile++;
+						return createEmoteHtml(extractEmoteName(html), ref.id, ref.resolution, heightPx);
+					});
+				});
+			} catch (error) {
+				this.logger.error(`Failed to repair emotes in ${file.path}: ${error}`);
+				continue;
+			}
+			if (repairedInFile > 0) {
+				repairedEmotes += repairedInFile;
+				repairedFiles++;
+			}
+		}
+
+		this.logMessage(`Repaired ${repairedEmotes} emotes in ${repairedFiles} notes`, 'basic');
+		new Notice(
+			repairedEmotes > 0
+				? `Repaired ${repairedEmotes} emotes in ${repairedFiles} notes`
+				: 'No emotes needed repair'
+		);
 	}
 
 	private async initializeCache(): Promise<void> {
@@ -374,24 +532,16 @@ export default class SevenTVPlugin extends Plugin {
 	}
 
 	private async ensureEmoteCached(emoteId: string, signal?: AbortSignal): Promise<number> {
-		const cachePath = normalizePath(`${this.CACHE_DIR}/${emoteId}.webp`);
+		const resolution = this.settings.emoteResolution;
+		const cachePath = normalizePath(
+			`${this.CACHE_DIR}/${buildEmoteCacheFilename(emoteId, resolution)}`
+		);
 		if (this.pathExists(cachePath)) {
 			return 0;
 		}
 
-		const cdnUrl = `https://cdn.7tv.app/emote/${emoteId}/1x.webp`;
+		const cdnUrl = buildEmoteCdnUrl(emoteId, resolution);
 		return this.downloadToCache(emoteId, cdnUrl, cachePath, signal);
-	}
-
-	private async downloadToCacheOnDemand(emoteId: string, sourceUrl: string, destPath: string): Promise<number> {
-		try {
-			return await this.downloadToCache(emoteId, sourceUrl, destPath);
-		} catch (error) {
-			if (error instanceof DOMException && error.name === 'AbortError') {
-				return this.downloadToCache(emoteId, sourceUrl, destPath);
-			}
-			throw error;
-		}
 	}
 
 	private async downloadToCache(

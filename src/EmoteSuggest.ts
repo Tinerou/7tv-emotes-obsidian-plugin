@@ -7,6 +7,7 @@ import {
 	EditorSuggestTriggerInfo
 } from 'obsidian';
 import type SevenTVPlugin from '../index';
+import { buildEmoteCdnUrl } from './utils';
 
 export class EmoteSuggest extends EditorSuggest<string> {
 	private emoteMap: Map<string, string> = new Map();
@@ -62,7 +63,7 @@ export class EmoteSuggest extends EditorSuggest<string> {
 		if (emoteId) {
 			const image = container.createEl('img');
 			image.addClass('seven-tv-suggestion-img');
-			image.setAttribute('src', `https://cdn.7tv.app/emote/${emoteId}/1x.webp`);
+			image.setAttribute('src', buildEmoteCdnUrl(emoteId, '1x'));
 			image.setAttribute('alt', value);
 			image.setAttribute('data-emote-name', value);
 		}
