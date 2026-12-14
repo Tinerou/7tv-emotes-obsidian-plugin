@@ -17,7 +17,6 @@ export interface SevenTVSettings {
 	selectedStreamerId: string;
 	cacheStrategy: CacheStrategy;
 	logLevel: LogLevel;
-	builtInStreamers: StreamerDefinition[];
 	compactEditorDisplay: boolean;
 	emoteSize: number;
 	emoteResolution: EmoteResolution;
@@ -28,7 +27,6 @@ export const DEFAULT_SETTINGS: SevenTVSettings = {
 	selectedStreamerId: '',
 	cacheStrategy: 'on-demand',
 	logLevel: 'none',
-	builtInStreamers: [],
 	compactEditorDisplay: true,
 	emoteSize: 1.5,
 	emoteResolution: '1x'

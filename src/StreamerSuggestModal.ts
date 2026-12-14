@@ -13,9 +13,7 @@ export class StreamerSuggestModal extends FuzzySuggestModal<string> {
 	}
 
 	getItems(): string[] {
-		return Array.from(this.plugin.getStreamerDisplayMap().entries())
-			.sort((a, b) => a[1].localeCompare(b[1]))
-			.map(([key]) => key);
+		return [...this.plugin.getStreamerKeys()];
 	}
 
 	getItemText(item: string): string {

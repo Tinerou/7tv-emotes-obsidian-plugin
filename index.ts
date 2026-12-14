@@ -10,6 +10,7 @@ import { EmoteSuggest } from './src/EmoteSuggest';
 import { PluginLogger } from './src/logger';
 import { SettingsTab } from './src/SettingsTab';
 import { SimpleConfirmationModal } from './src/SimpleConfirmationModal';
+import { getBuiltInStreamers } from './src/streamers';
 import {
 	buildEmoteCacheFilename,
 	buildEmoteCdnUrl,
@@ -22,8 +23,7 @@ import {
 	DISPLAY_SETTING_KEYS,
 	EmoteResolution,
 	LogLevel,
-	SevenTVSettings,
-	StreamerDefinition
+	SevenTVSettings
 } from './src/types';
 
 const EMOTE_HEIGHT_CSS_VAR = '--seven-tv-emote-height';
@@ -32,6 +32,8 @@ const MAX_BAKED_HEIGHT_PX = 20;
 const MAX_CONCURRENT_ON_DEMAND_DOWNLOADS = 4;
 const LEGACY_PICTURE_PATTERN = /^<picture\b/;
 const HEIGHT_ATTR_PATTERN = /\bheight="(\d+)"/;
+/** Older versions copied the whole built-in streamer list into `data.json`. */
+const LEGACY_STREAMER_LIST_KEY = 'builtInStreamers';
 
 export default class SevenTVPlugin extends Plugin {
 	settings: SevenTVSettings = DEFAULT_SETTINGS;
@@ -63,14 +65,6 @@ export default class SevenTVPlugin extends Plugin {
 			}
 			this.pendingTimeouts.clear();
 		});
-
-		if (!this.settings.builtInStreamers.length) {
-			const streamers = await this.loadStreamersFromJson();
-			if (streamers.length) {
-				this.settings.builtInStreamers = streamers;
-				await this.saveSettings();
-			}
-		}
 
 		await this.ensureCacheInitialized();
 
@@ -148,12 +142,17 @@ export default class SevenTVPlugin extends Plugin {
 		return () => this.stateListeners.delete(listener);
 	}
 
-	getStreamerDisplayMap(): Map<string, string> {
-		return new Map(this.settings.builtInStreamers.map((s) => [s.internalKey, s.displayName]));
+	/** Built-in streamer keys, ordered by display name. */
+	getStreamerKeys(): readonly string[] {
+		return getBuiltInStreamers().keys;
 	}
 
-	getStreamerIdMap(): Map<string, string> {
-		return new Map(this.settings.builtInStreamers.map((s) => [s.internalKey, s.twitchId]));
+	getStreamerDisplayMap(): ReadonlyMap<string, string> {
+		return getBuiltInStreamers().displayNames;
+	}
+
+	getStreamerIdMap(): ReadonlyMap<string, string> {
+		return getBuiltInStreamers().twitchIds;
 	}
 
 	getActiveTwitchId(): string | null {
@@ -330,9 +329,17 @@ export default class SevenTVPlugin extends Plugin {
 	}
 
 	async loadSettings(): Promise<void> {
-		const data = await this.loadData();
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
-		this.settings.builtInStreamers = this.settings.builtInStreamers ?? [];
+		const stored: Record<string, unknown> = { ...((await this.loadData()) as object | null) };
+		const hasLegacyStreamerList = LEGACY_STREAMER_LIST_KEY in stored;
+		delete stored[LEGACY_STREAMER_LIST_KEY];
+
+		this.settings = { ...DEFAULT_SETTINGS, ...(stored as Partial<SevenTVSettings>) };
+
+		// The list now ships inside the plugin; drop the stale copy so it stops
+		// bloating data.json and can never shadow an updated built-in list.
+		if (hasLegacyStreamerList) {
+			await this.saveData(this.settings);
+		}
 	}
 
 	async saveSettings(): Promise<void> {
@@ -347,36 +354,6 @@ export default class SevenTVPlugin extends Plugin {
 	private notifyStateChange(): void {
 		for (const listener of this.stateListeners) {
 			listener();
-		}
-	}
-
-	private async loadStreamersFromJson(): Promise<StreamerDefinition[]> {
-		try {
-			const streamersPath = normalizePath(`${this.manifest.dir}/streamers.json`);
-			const streamersFile = this.app.vault.getFileByPath(streamersPath);
-			if (!streamersFile) {
-				this.logMessage('streamers.json not found in plugin directory', 'verbose');
-				return [];
-			}
-
-			const content = await this.app.vault.cachedRead(streamersFile);
-			const data = JSON.parse(content);
-
-			if (Array.isArray(data?.streamers)) {
-				return data.streamers;
-			}
-			if (!Array.isArray(data)) {
-				return [];
-			}
-
-			return data.map((item: any) => ({
-				displayName: item.displayName || item[0] || '',
-				twitchId: item.twitchId || item[1] || '',
-				internalKey: item.internalKey || item[2] || ''
-			}));
-		} catch (error) {
-			this.logger.error(`Failed to load streamers.json: ${error}`);
-			return [];
 		}
 	}
 
