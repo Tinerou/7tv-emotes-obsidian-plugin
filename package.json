@@ -1,7 +1,7 @@
 {
 	"name": "7tv-emotes",
-	"version": "1.0.3",
-	"description": "Insert 7TV emotes into Obsidian.",
+	"version": "1.1.0",
+	"description": "Insert 7TV emotes into your notes with inline autocomplete.",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
