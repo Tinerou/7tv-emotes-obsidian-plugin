@@ -49,6 +49,8 @@ export default class SevenTVPlugin extends Plugin {
 	private startupRefreshInFlight = false;
 	private readonly pendingTimeouts = new Set<number>();
 	private readonly onDemandDownloads = new Set<string>();
+	private emoteRequestId = 0;
+	private loadedTwitchId: string | null = null;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -95,13 +97,14 @@ export default class SevenTVPlugin extends Plugin {
 		const activeId = this.getActiveTwitchId();
 		if (activeId) {
 			void this.refreshEmotesOnStartup(activeId, true);
-			this.registerDomEvent(window, 'online', () => {
-				if (this.getEmoteCount() > 0) {
-					return;
-				}
-				void this.refreshEmotesOnStartup(activeId, false);
-			});
 		}
+		this.registerDomEvent(window, 'online', () => {
+			const currentId = this.getActiveTwitchId();
+			if (!currentId || this.getEmoteCount() > 0) {
+				return;
+			}
+			void this.refreshEmotesOnStartup(currentId, false);
+		});
 
 		this.addCommand({
 			id: 'cancel-pre-cache',
@@ -203,10 +206,45 @@ export default class SevenTVPlugin extends Plugin {
 		return this.preCacheComplete;
 	}
 
-	async refreshEmotesForUser(twitchId: string): Promise<void> {
+	/**
+	 * Loads a channel's emotes. Resolves `true` once they are the loaded set,
+	 * and `false` if a newer request replaced this one before it finished, in
+	 * which case nothing was changed. Rejects when the fetch fails.
+	 *
+	 * Requests can overlap (switching streamers quickly, typing an ID) and
+	 * finish in any order, so only the most recent one may touch the emote map.
+	 */
+	async refreshEmotesForUser(twitchId: string): Promise<boolean> {
+		const requestId = ++this.emoteRequestId;
 		this.logMessage(`Fetching emotes for Twitch ID: ${twitchId}`, 'basic');
-		const emoteMap = await fetchEmotesForTwitchId(twitchId, this.logger);
+
+		let emoteMap: Map<string, string>;
+		try {
+			emoteMap = await fetchEmotesForTwitchId(twitchId, this.logger);
+		} catch (error) {
+			if (requestId !== this.emoteRequestId) {
+				return false;
+			}
+			this.logger.error(`Failed to fetch 7TV emotes for ${twitchId}: ${String(error)}`);
+			// A failed refresh of the channel that is already loaded keeps its
+			// emotes usable. A failed switch must not leave the previous
+			// channel's emotes showing under the new channel's name.
+			if (this.loadedTwitchId !== twitchId) {
+				this.emoteSuggest.updateEmoteMap(new Map());
+				this.loadedTwitchId = null;
+				this.preCacheComplete = false;
+				this.notifyStateChange();
+			}
+			throw error;
+		}
+
+		if (requestId !== this.emoteRequestId) {
+			this.logMessage(`Ignored emotes for ${twitchId}: a newer request replaced it`, 'verbose');
+			return false;
+		}
+
 		this.emoteSuggest.updateEmoteMap(emoteMap);
+		this.loadedTwitchId = twitchId;
 
 		if (emoteMap.size === 0) {
 			this.logger.warn(`No emotes found for user ${twitchId}`);
@@ -216,6 +254,7 @@ export default class SevenTVPlugin extends Plugin {
 
 		this.preCacheComplete = false;
 		this.notifyStateChange();
+		return true;
 	}
 
 	async insertEmoteByStrategy(editor: Editor, name: string, id: string): Promise<void> {
@@ -614,8 +653,8 @@ export default class SevenTVPlugin extends Plugin {
 
 		this.startupRefreshInFlight = true;
 		try {
-			await this.refreshEmotesForUser(twitchId);
-			if (this.getEmoteCount() === 0) {
+			const applied = await this.refreshEmotesForUser(twitchId);
+			if (applied && this.getEmoteCount() === 0) {
 				new Notice('7TV Emotes could not load emotes on startup. Check your connection and reload emotes in settings.');
 			}
 		} catch (error) {

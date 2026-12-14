@@ -1,6 +1,7 @@
 import {
 	App,
 	ButtonComponent,
+	debounce,
 	Notice,
 	PluginSettingTab,
 	Setting,
@@ -21,6 +22,8 @@ import {
 } from './types';
 import { formatBytes } from './utils';
 
+const MANUAL_ID_DEBOUNCE_MS = 600;
+
 type StatusKey = 'source' | 'emotes' | 'strategy' | 'cache' | 'preCache';
 
 interface StatusRowRef {
@@ -39,6 +42,14 @@ export class SettingsTab extends PluginSettingTab {
 	private streamerButton: ButtonComponent | null = null;
 	private manualIdInput: TextComponent | null = null;
 	private unsubscribeState: (() => void) | null = null;
+	/** Waits for typing to pause, so each keystroke does not start a download. */
+	private readonly loadManualIdEmotes = debounce(
+		(twitchId: string) => {
+			void this.loadEmotesForManualId(twitchId);
+		},
+		MANUAL_ID_DEBOUNCE_MS,
+		true
+	);
 
 	constructor(app: App, private readonly plugin: SevenTVPlugin) {
 		super(app, plugin);
@@ -63,6 +74,8 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	hide(): void {
+		// Closing settings right after typing an ID should still load it.
+		this.loadManualIdEmotes.run();
 		this.unsubscribeState?.();
 		this.unsubscribeState = null;
 		this.statusDiv = null;
@@ -130,9 +143,9 @@ export class SettingsTab extends PluginSettingTab {
 		callout.createEl('p', {
 			text:
 				'Notes only store a link to the 7TV CDN. Cached copies in ' +
-				`${this.plugin.getCacheDir()}/ are used automatically in reading view and in ` +
-				'Live Preview with compact display on. If a cached file is missing, the emote ' +
-				'loads from the CDN and needs an internet connection.'
+				`${this.plugin.getCacheDir()}/ are used automatically in reading view and ` +
+				'Live Preview. If a cached file is missing, the emote loads from the CDN ' +
+				'and needs an internet connection.'
 		});
 
 		new Setting(containerEl)
@@ -468,15 +481,26 @@ Are you sure you want to clear the cache?`;
 		this.refreshStreamerButtonText();
 
 		if (!/^\d{6,}$/.test(twitchId)) {
+			this.loadManualIdEmotes.cancel();
+			return;
+		}
+
+		this.loadManualIdEmotes(twitchId);
+	}
+
+	private async loadEmotesForManualId(twitchId: string): Promise<void> {
+		if (this.plugin.settings.twitchUserId !== twitchId) {
 			return;
 		}
 
 		try {
-			await this.plugin.refreshEmotesForUser(twitchId);
+			const applied = await this.plugin.refreshEmotesForUser(twitchId);
+			if (!applied) {
+				return;
+			}
 			await this.refreshStatusSection();
-			new Notice('Emotes loaded');
-		} catch (error) {
-			this.plugin.logMessage(`Failed to load emotes: ${String(error)}`, 'verbose');
+			new Notice(this.plugin.hasLoadedEmotes() ? 'Emotes loaded' : 'No emotes found for this channel');
+		} catch {
 			new Notice('Failed to load emotes');
 		}
 	}
@@ -506,12 +530,18 @@ Are you sure you want to clear the cache?`;
 
 		new Notice(`Fetching ${displayName}'s emotes...`);
 		try {
-			await this.plugin.refreshEmotesForUser(twitchId);
+			const applied = await this.plugin.refreshEmotesForUser(twitchId);
+			if (!applied) {
+				return;
+			}
 			await this.refreshStatusSection();
-			new Notice(`${displayName}'s emotes loaded`);
-		} catch (error) {
-			this.plugin.logMessage(`Failed to load emotes: ${String(error)}`, 'verbose');
-			new Notice('Failed to load emotes');
+			new Notice(
+				this.plugin.hasLoadedEmotes()
+					? `${displayName}'s emotes loaded`
+					: `No emotes found for ${displayName}`
+			);
+		} catch {
+			new Notice(`Failed to load ${displayName}'s emotes`);
 		}
 	}
 

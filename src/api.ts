@@ -1,42 +1,49 @@
 import { requestUrl } from 'obsidian';
 import { PluginLogger } from './logger';
 
-const REQUEST_TIMEOUT_MS = 6000;
+const REQUEST_TIMEOUT_MS = 15000;
 
+/**
+ * Fetches a channel's emotes as a name -> emote id map. Rejects when the
+ * request fails or the channel has no 7TV emote set, so that callers can tell
+ * a failure apart from a set that really is empty.
+ */
 export async function fetchEmotesForTwitchId(
 	twitchId: string,
 	logger: PluginLogger
 ): Promise<Map<string, string>> {
-	let emoteMap = new Map<string, string>();
+	logger.log(`Fetching 7TV emotes for Twitch ID: ${twitchId}`, 'debug');
 
-	try {
-		logger.log(`Fetching 7TV emotes for Twitch ID: ${twitchId}`, 'debug');
+	const userData = await fetchJsonWithTimeout(
+		`https://7tv.io/v3/users/twitch/${encodeURIComponent(twitchId)}`,
+		REQUEST_TIMEOUT_MS
+	);
 
-		const userData = await fetchJsonWithTimeout(
-			`https://7tv.io/v3/users/twitch/${encodeURIComponent(twitchId)}`,
-			REQUEST_TIMEOUT_MS
-		);
-
-		const emoteSetId = readEmoteSetId(userData);
-		if (!emoteSetId) {
-			throw new Error('No emote set found');
-		}
-
-		logger.log(`Found emote set ID: ${emoteSetId}`, 'debug');
-
-		const setData = await fetchJsonWithTimeout(
-			`https://7tv.io/v3/emote-sets/${encodeURIComponent(emoteSetId)}`,
-			REQUEST_TIMEOUT_MS
-		);
-
-		if (isRecord(setData) && Array.isArray(setData.emotes)) {
-			emoteMap = readEmotes(setData.emotes);
-			logger.log(`Mapped ${emoteMap.size} emotes`, 'debug');
-		}
-	} catch (error) {
-		logger.error(`Failed to fetch 7TV emotes: ${String(error)}`);
+	// The user response normally carries the whole active set, which can be a
+	// few megabytes. Use it and skip downloading the same set a second time.
+	const activeSet = isRecord(userData) ? userData.emote_set : null;
+	if (isRecord(activeSet) && Array.isArray(activeSet.emotes)) {
+		const emoteMap = readEmotes(activeSet.emotes);
+		logger.log(`Mapped ${emoteMap.size} emotes from the user response`, 'debug');
+		return emoteMap;
 	}
 
+	const emoteSetId = readEmoteSetId(userData);
+	if (!emoteSetId) {
+		throw new Error('No emote set found');
+	}
+
+	logger.log(`Found emote set ID: ${emoteSetId}`, 'debug');
+
+	const setData = await fetchJsonWithTimeout(
+		`https://7tv.io/v3/emote-sets/${encodeURIComponent(emoteSetId)}`,
+		REQUEST_TIMEOUT_MS
+	);
+
+	const emoteMap = isRecord(setData) && Array.isArray(setData.emotes)
+		? readEmotes(setData.emotes)
+		: new Map<string, string>();
+	logger.log(`Mapped ${emoteMap.size} emotes`, 'debug');
 	return emoteMap;
 }
 
