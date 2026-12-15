@@ -15,6 +15,7 @@ import {
 } from '@codemirror/state';
 import { editorLivePreviewField } from 'obsidian';
 import type SevenTVPlugin from '../index';
+import { buildEmoteCdnUrl, EmoteRef, parseEmoteRef } from './utils';
 
 export const EMOTE_PATTERN = /<(picture|span)\b[^>]*\bclass="seven-tv-emote"[^>]*>[\s\S]*?<\/\1>/g;
 const TITLE_ATTR_PATTERN = /\btitle="([^"]*)"/;
@@ -24,35 +25,54 @@ const EMOTE_SELECTOR = '.seven-tv-emote';
 interface EmoteRange {
 	from: number;
 	to: number;
-	html: string;
 	name: string;
+	ref: EmoteRef;
 }
 
 class AtomicRangeValue extends RangeValue {}
 const ATOMIC_VALUE = new AtomicRangeValue();
 
+/**
+ * Draws an emote from its id, resolution and name only. The markup in the
+ * note is never inserted into the page: it is whatever the note's author
+ * typed, and HTML such as an `onerror` attribute would run as code. Obsidian
+ * sanitizes the inline HTML it renders itself; this widget has to be just as
+ * careful, so it builds its own elements with the DOM API.
+ */
 class EmoteImageWidget extends WidgetType {
 	constructor(
-		private readonly html: string,
+		private readonly name: string,
+		private readonly ref: EmoteRef,
 		private readonly hydrate: (root: HTMLElement) => void
 	) {
 		super();
 	}
 
 	eq(other: WidgetType): boolean {
-		return other instanceof EmoteImageWidget && other.html === this.html;
+		return (
+			other instanceof EmoteImageWidget &&
+			other.name === this.name &&
+			other.ref.id === this.ref.id &&
+			other.ref.resolution === this.ref.resolution
+		);
 	}
 
-	toDOM(view: EditorView): HTMLElement {
-		const parsed = new DOMParser().parseFromString(this.html, 'text/html');
-		const root = parsed.body.querySelector<HTMLElement>('.seven-tv-emote');
-		if (!root) {
-			return createSpan();
-		}
-		// Adopt into the editor's own document: a note can be in a popout window.
-		const adopted = view.dom.ownerDocument.adoptNode(root);
-		this.hydrate(adopted);
-		return adopted;
+	toDOM(): HTMLElement {
+		const root = createSpan({
+			cls: 'seven-tv-emote',
+			attr: { title: `:${this.name}:` }
+		});
+		root.createEl('img', {
+			cls: 'seven-tv-inline-emote',
+			attr: {
+				src: buildEmoteCdnUrl(this.ref.id, this.ref.resolution),
+				alt: this.name,
+				loading: 'lazy',
+				decoding: 'async'
+			}
+		});
+		this.hydrate(root);
+		return root;
 	}
 
 	ignoreEvent(): boolean {
@@ -114,9 +134,15 @@ function findEmoteRanges(view: EditorView): EmoteRange[] {
 		let match: RegExpExecArray | null;
 		while ((match = EMOTE_PATTERN.exec(text)) !== null) {
 			const html = match[0];
+			// Markup without a recognisable 7TV emote is left to Obsidian,
+			// which renders it like any other inline HTML.
+			const ref = parseEmoteRef(html);
+			if (!ref) {
+				continue;
+			}
 			const start = from + match.index;
 			const end = start + html.length;
-			ranges.push({ from: start, to: end, html, name: extractEmoteName(html) });
+			ranges.push({ from: start, to: end, name: extractEmoteName(html), ref });
 		}
 	}
 	return ranges;
@@ -136,7 +162,7 @@ function buildDecorationSet(
 		const focused = sel.from <= range.to && sel.to >= range.from;
 		const widget = focused
 			? new EmoteTextWidget(range.name)
-			: new EmoteImageWidget(range.html, hydrate);
+			: new EmoteImageWidget(range.name, range.ref, hydrate);
 		builder.add(range.from, range.to, Decoration.replace({ widget, inclusive: false }));
 	}
 	return builder.finish();
