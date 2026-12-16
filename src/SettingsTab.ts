@@ -480,7 +480,10 @@ Are you sure you want to clear the cache?`;
 		await this.plugin.saveSettings();
 		this.refreshStreamerButtonText();
 
-		if (!/^\d{6,}$/.test(twitchId)) {
+		// Any all-digit ID is accepted: old Twitch accounts have short ones.
+		// Loading waits for typing to pause, so a length check is not needed
+		// to avoid fetching on every keystroke.
+		if (!/^\d+$/.test(twitchId)) {
 			this.loadManualIdEmotes.cancel();
 			return;
 		}
