@@ -1,7 +1,7 @@
 {
 	"id": "7tv-emotes",
 	"name": "7TV Emotes",
-	"version": "1.1.1",
+	"version": "1.1.2",
 	"minAppVersion": "1.5.7",
 	"description": "Insert 7TV emotes into your notes with inline autocomplete.",
 	"author": "Tinerou",
