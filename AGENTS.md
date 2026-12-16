@@ -35,10 +35,8 @@ npm run build
 
 ## Linting
 
-- To use eslint install eslint from terminal: `npm install -g eslint`
-- To use eslint to analyze this project use this command: `eslint main.ts`
-- eslint will then create a report with suggestions for code improvement by file and line number.
-- If your source code is in a folder, such as `src`, you can use eslint with this command to analyze all files in that folder: `eslint ./src/`
+- Run `npm run lint` from the repo root. It uses ESLint 9 with `eslint-plugin-obsidianmd` (`eslint.config.mjs`), the same rules the Obsidian community directory's scanner applies, and also checks `manifest.json`, `package.json` and `LICENSE`.
+- Keep it at zero errors. The few remaining warnings are explained in `CLAUDE.md`.
 
 ## File & folder conventions
 
@@ -76,7 +74,7 @@ npm run build
   - Optional: `author`, `authorUrl`, `fundingUrl` (string or map)
 - Never change `id` after release. Treat it as stable API.
 - Keep `minAppVersion` accurate when using newer APIs.
-- Canonical requirements are coded here: https://github.com/obsidianmd/obsidian-releases/blob/master/.github/workflows/validate-plugin-entry.yml
+- Requirements are documented at https://docs.obsidian.md/community-directory/submission-requirements-for-plugins and https://docs.obsidian.md/community-directory/developer-policies
 
 ## Testing
 
@@ -98,7 +96,7 @@ npm run build
 - Bump `version` in `manifest.json` (SemVer) and update `versions.json` to map plugin version → minimum app version.
 - Create a GitHub release whose tag exactly matches `manifest.json`'s `version`. Do not use a leading `v`.
 - Attach `manifest.json`, `main.js`, and `styles.css` (if present) to the release as individual assets.
-- After the initial release, follow the process to add/update your plugin in the community catalog as required.
+- The plugin is listed through the Obsidian Community directory (https://community.obsidian.md), not a pull request. After the first submission, publishing a new GitHub release is enough: the directory picks it up and re-runs its automated review.
 
 ## Security, privacy, and compliance
 
